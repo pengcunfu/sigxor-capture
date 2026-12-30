@@ -38,12 +38,11 @@ PS ?= $(if $(wildcard C:/Program$(sp)Files/PowerShell/7/pwsh.exe),pwsh,powershel
 
 CONFIG ?= Release
 ARGS   ?=
-BUMP_ARGS ?=
 
 # ============================================================
 .DEFAULT_GOAL := help
 
-.PHONY: help build run test publish installer bump-version verify release clean stop-app
+.PHONY: help build run test publish-zip publish verify release clean
 
 help:
 	@echo "SigxorCapture - available commands"
@@ -52,40 +51,34 @@ help:
 	@echo "  make build        Build the solution ($(CONFIG))"
 	@echo "  make run          Run the app (Debug)"
 	@echo "  make test         Run the xunit suite"
-	@echo "  make publish      Single-file publish -> $(PUBLISH_DIR)/"
-	@echo "  make installer    Build NSIS setup -> publish/$(APP_ID)-<ver>-$(RUNTIME)-setup.exe"
-	@echo "  make bump-version Bump version (VERSION + csproj + CHANGELOG)"
+	@echo "  make publish-zip  Single-file publish -> $(PUBLISH_DIR)/"
+	@echo "  make publish      Build NSIS setup -> publish/$(APP_ID)-<ver>-$(RUNTIME)-setup.exe"
 	@echo "  make verify       Check VERSION / csproj / CHANGELOG agree"
 	@echo "  make release      verify, then tag v<VER> and push"
 	@echo "  make clean        Remove build output"
 	@echo ""
 	@echo "  CONFIG overrides the build configuration (default: Release)"
-	@echo "  make bump-version BUMP_ARGS=\"-Part minor\"   choose version bump (default: patch)"
 
-STOP_CONFIG ?=
 
-stop-app:
-	@$(PS) -NoProfile -ExecutionPolicy Bypass -File scripts/stop-app.ps1 $(if $(STOP_CONFIG),-Configuration $(STOP_CONFIG))
-
-build: stop-app
+build:
+	@$(PS) -NoProfile -ExecutionPolicy Bypass -File scripts/stop-app.ps1 -Configuration $(CONFIG)
 	@dotnet build SigxorCapture.slnx -c $(CONFIG) --nologo
 
-run: STOP_CONFIG=Debug
-run: stop-app
+run:
+	@$(PS) -NoProfile -ExecutionPolicy Bypass -File scripts/stop-app.ps1 -Configuration Debug
 	@dotnet run --project $(CSPROJ) -c Debug -- $(ARGS)
 
 test:
 	@dotnet test SigxorCapture.Tests/SigxorCapture.Tests.csproj -c $(CONFIG) --nologo
 
-publish: stop-app
+publish-zip:
+	@$(PS) -NoProfile -ExecutionPolicy Bypass -File scripts/stop-app.ps1 -Configuration $(CONFIG)
 	@$(PS) -NoProfile -ExecutionPolicy Bypass -File scripts/publish.ps1 -Configuration $(CONFIG) -Runtime $(RUNTIME) $(ARGS)
 	@echo "[ok] published -> $(PUBLISH_DIR)"
 
-installer:
+publish:
+	@$(PS) -NoProfile -ExecutionPolicy Bypass -File scripts/stop-app.ps1 -Configuration $(CONFIG)
 	@$(PS) -NoProfile -ExecutionPolicy Bypass -File scripts/build-installer.ps1 -Configuration $(CONFIG) -Runtime $(RUNTIME) $(ARGS)
-
-bump-version:
-	@$(PS) -NoProfile -ExecutionPolicy Bypass -File scripts/bump-version.ps1 $(BUMP_ARGS)
 
 verify:
 	@$(PS) -NoProfile -ExecutionPolicy Bypass -File scripts/verify-version.ps1 $(ARGS)

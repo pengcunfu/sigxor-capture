@@ -28,9 +28,9 @@ make run           # Debug 编译并启动
 make build         # Release 全量构建
 make test          # 单元测试
 make verify        # 校验 VERSION / csproj / CHANGELOG 一致
-make publish       # 单文件发布 -> publish/win-x64/
-make installer     # 发布并用 NSIS 打安装包 -> publish/SigxorCapture-<ver>-win-x64-setup.exe
-make bump-version  # 递增补丁版本并同步 VERSION / csproj / CHANGELOG
+make publish-zip       # 单文件发布 -> publish/win-x64/
+make publish     # 发布并用 NSIS 打安装包 -> publish/SigxorCapture-<ver>-win-x64-setup.exe
+.\scripts\bump-version.ps1  # 递增补丁版本并同步 VERSION / csproj / CHANGELOG
 make clean         # 清理构建产物
 ```
 

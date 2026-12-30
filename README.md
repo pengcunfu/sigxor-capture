@@ -5,6 +5,7 @@ Windows 上的截屏工具（显示名「燧岚截屏」）：区域截图、OCR
 ## 特性
 
 - **区域截屏**：全局热键（默认 `Alt + \``，可改为 `Ctrl + \`` / `Ctrl + Shift + \`` / `Win + \`` 或无修饰 `` ` ``）或托盘菜单触发，拖选屏幕区域。
+- **窗口 / 控件自动检测**：选区遮罩上悬停时自动高亮光标下的窗口或子控件（蓝色虚线边框 + 物理像素尺寸），单击直接截取该窗口 / 控件，拖动仍可自由框选；悬停时跟随光标显示像素放大镜与颜色卡片，`C` 复制颜色，`Shift` 切换 RGB / HEX。
 - **截图预览与工具条**：选区确认后弹出 1:1 预览窗与深色胶囊工具条，可拖动预览并联动移动工具条。
 - **复制 / 保存**：一键复制选区图片到剪贴板，或保存为 PNG 到数据目录 `Screenshots\`（默认文件名 `screenshot_yyyyMMdd_HHmmss.png`）。
 - **OCR 文字识别**：对选区执行 OCR，结果浮窗展示并可一键复制；OCR 引擎随程序内置，模型（PP-OCRv6 / v5）首次使用时从 ModelScope 下载，可在「设置 → OCR 模型」管理。
@@ -46,9 +47,9 @@ make run          # Debug 编译并启动
 make build        # Release 编译整个解决方案
 make test         # 单元测试
 make verify       # 校验 VERSION / csproj / CHANGELOG 一致
-make publish      # 单文件发布 -> publish/win-x64/
-make installer    # 发布并用 NSIS 打安装包 -> publish/SigxorCapture-<版本>-win-x64-setup.exe
-make bump-version # 递增补丁版本并同步 VERSION / csproj / CHANGELOG
+make publish-zip      # 单文件发布 -> publish/win-x64/
+make publish    # 发布并用 NSIS 打安装包 -> publish/SigxorCapture-<版本>-win-x64-setup.exe
+.\scripts\bump-version.ps1 # 递增补丁版本并同步 VERSION / csproj / CHANGELOG
 make clean        # 清理构建产物
 ```
 

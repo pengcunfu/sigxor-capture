@@ -1,5 +1,5 @@
 ﻿# 构建 NSIS 安装包：先单文件发布（可跳过），再用 makensis 生成
-#   publish/SigCapture-<version>-win-x64-setup.exe 及同名 .sha256
+#   publish/SigxorCapture-<version>-win-x64-setup.exe 及同名 .sha256
 #
 # 用法:
 #   .\scripts\build-installer.ps1                       # 发布 + 打安装包
@@ -35,10 +35,10 @@ if ($semver -notmatch '^\d+\.\d+\.\d+$') {
     exit 1
 }
 
-$project = Join-Path $root 'SigCapture\SigCapture.csproj'
+$project = Join-Path $root 'SigxorCapture\SigxorCapture.csproj'
 [xml]$projectXml = [System.IO.File]::ReadAllText($project, [System.Text.Encoding]::UTF8)
 $appId = $projectXml.Project.PropertyGroup.AssemblyName
-if (-not $appId) { $appId = 'SigCapture' }
+if (-not $appId) { $appId = 'SigxorCapture' }
 
 if (-not $PublishDir) { $PublishDir = Join-Path $root "publish\$Runtime" }
 if (-not $OutputDir) { $OutputDir = Join-Path $root 'publish' }
@@ -104,8 +104,8 @@ if (Test-Path $setupPath) {
     Remove-Item -LiteralPath $setupPath -Force
 }
 
-$nsi = Join-Path $root 'installer\SigCapture.nsi'
-$icon = Join-Path $root 'SigCapture\Resources\icon.ico'
+$nsi = Join-Path $root 'installer\SigxorCapture.nsi'
+$icon = Join-Path $root 'SigxorCapture\Resources\icon.ico'
 $license = Join-Path $root 'LICENSE'
 
 $nsiArgs = @(

@@ -2,12 +2,12 @@
 Add-Type -AssemblyName WindowsBase
 
 $root = Split-Path -Parent $PSScriptRoot
-$designDir = Join-Path $root 'design\sigcapture-icon'
+$designDir = Join-Path $root 'design\sigxor-capture-icon'
 $pngDir = Join-Path $designDir 'png'
-$resDir = Join-Path $root 'SigCapture\Resources'
+$resDir = Join-Path $root 'SigxorCapture\Resources'
 New-Item -ItemType Directory -Force -Path $pngDir, $resDir | Out-Null
 
-# 与 design\sigcapture-icon\sigcapture-icon.svg 保持一致（1024 画布）：
+# 与 design\sigxor-capture-icon\sigxor-capture-icon.svg 保持一致（1024 画布）：
 # 天蓝色圆角方块 + 白色取景框四角与中心圆。
 $background = [System.Windows.Media.SolidColorBrush](
     [System.Windows.Media.ColorConverter]::ConvertFromString('#0284C7'))
@@ -62,7 +62,7 @@ $sizes = @(16, 24, 32, 48, 64, 128, 256)
 $frames = @()
 foreach ($size in $sizes) {
     $bytes = New-IconPng $size
-    [System.IO.File]::WriteAllBytes((Join-Path $pngDir "sigcapture-$size.png"), $bytes)
+    [System.IO.File]::WriteAllBytes((Join-Path $pngDir "sigxor-capture-$size.png"), $bytes)
     $frames += ,@($size, $bytes)
     if ($size -eq 256) {
         [System.IO.File]::WriteAllBytes((Join-Path $resDir 'icon-256.png'), $bytes)
@@ -70,7 +70,7 @@ foreach ($size in $sizes) {
 }
 
 # 组装 ICO：每个尺寸一帧 PNG（Windows Vista+ 支持）。
-$icoPath = Join-Path $designDir 'sigcapture.ico'
+$icoPath = Join-Path $designDir 'sigxor-capture.ico'
 $ms = New-Object System.IO.MemoryStream
 $bw = New-Object System.IO.BinaryWriter($ms)
 $bw.Write([uint16]0)

@@ -1,4 +1,0 @@
-<Solution>
-  <Project Path="SigCapture/SigCapture.csproj" />
-  <Project Path="SigCapture.Tests/SigCapture.Tests.csproj" />
-</Solution>

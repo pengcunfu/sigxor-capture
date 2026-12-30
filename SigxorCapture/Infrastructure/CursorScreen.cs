@@ -1,0 +1,82 @@
+using System.Runtime.InteropServices;
+using Forms = System.Windows.Forms;
+
+namespace SigxorCapture.Infrastructure;
+
+/// <summary>把窗口放到鼠标所在显示器的工作区中心（多屏时跟光标走），并做 DPI 物理像素换算。</summary>
+public static class CursorScreen
+{
+    private const uint MonitorDefaultToNearest = 2;
+    private const int MdtEffectiveDpi = 0;
+
+    /// <summary>鼠标所在屏的工作区（物理像素，已扣任务栏）。</summary>
+    public static System.Drawing.Rectangle GetWorkAreaPhysical()
+    {
+        GetCursorPos(out var point);
+        Forms.Screen screen = Forms.Screen.FromPoint(new System.Drawing.Point(point.X, point.Y))
+            ?? Forms.Screen.PrimaryScreen
+            ?? Forms.Screen.AllScreens.FirstOrDefault()!;
+        return screen is null
+            ? new System.Drawing.Rectangle(0, 0, 1920, 1080)
+            : screen.WorkingArea;
+    }
+
+    /// <summary>按已经计算好的物理尺寸把窗体居中到光标所在屏（不改变窗体大小）。</summary>
+    public static void CenterPhysical(Forms.Form form, int width, int height)
+    {
+        ArgumentNullException.ThrowIfNull(form);
+        var area = GetWorkAreaPhysical();
+        int left = (int)Math.Round(area.Left + (area.Width - width) / 2.0);
+        int top = (int)Math.Round(area.Top + (area.Height - height) / 2.0);
+        form.StartPosition = Forms.FormStartPosition.Manual;
+        if (form.WindowState == Forms.FormWindowState.Minimized)
+            form.WindowState = Forms.FormWindowState.Normal;
+        form.Bounds = new System.Drawing.Rectangle(left, top, width, height);
+    }
+
+    public static int PhysicalSize(double dip, double scale)
+    {
+        int value = (int)Math.Round(dip * scale);
+        return Math.Max(1, value);
+    }
+
+    /// <summary>指定位置的显示器缩放比例（1.0 = 96 DPI）。</summary>
+    public static double GetScaleForPoint(int x, int y)
+    {
+        try
+        {
+            IntPtr monitor = MonitorFromPoint(new NativePoint(x, y), MonitorDefaultToNearest);
+            if (monitor == IntPtr.Zero)
+                return 1.0;
+            if (GetDpiForMonitor(monitor, MdtEffectiveDpi, out uint dpiX, out _) != 0 || dpiX == 0)
+                return 1.0;
+            return dpiX / 96.0;
+        }
+        catch
+        {
+            return 1.0;
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativePoint
+    {
+        public int X;
+        public int Y;
+
+        public NativePoint(int x, int y)
+        {
+            X = x;
+            Y = y;
+        }
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out NativePoint lpPoint);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromPoint(NativePoint pt, uint dwFlags);
+
+    [DllImport("shcore.dll")]
+    private static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
+}

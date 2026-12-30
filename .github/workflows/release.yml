@@ -1,6 +1,6 @@
 ﻿# GitHub Actions 发布流水线（.NET 单文件 exe + SHA256 校验）
 # 触发：推送 v*.*.* 标签自动构建、测试并发布 GitHub Release；workflow_dispatch 仅构建产物（不发 Release）。
-# 发版前请同步 VERSION / SigCapture/SigCapture.csproj / CHANGELOG.md，再推送 vX.Y.Z 标签。
+# 发版前请同步 VERSION / SigxorCapture/SigxorCapture.csproj / CHANGELOG.md，再推送 vX.Y.Z 标签。
 
 name: Release
 
@@ -17,10 +17,10 @@ on:
 
 env:
   DOTNET_VERSION: '10.0.x'
-  SOLUTION: 'SigCapture.slnx'
-  CSPROJ: 'SigCapture/SigCapture.csproj'
-  APP_ID: 'SigCapture'
-  PRODUCT_NAME: 'SigCapture'
+  SOLUTION: 'SigxorCapture.slnx'
+  CSPROJ: 'SigxorCapture/SigxorCapture.csproj'
+  APP_ID: 'SigxorCapture'
+  PRODUCT_NAME: 'SigxorCapture'
   RUNTIME: 'win-x64'
 
 concurrency:
@@ -75,7 +75,7 @@ jobs:
       - name: 运行单元测试
         shell: pwsh
         run: |
-          dotnet test SigCapture.Tests/SigCapture.Tests.csproj -c Release --nologo
+          dotnet test SigxorCapture.Tests/SigxorCapture.Tests.csproj -c Release --nologo
           if ($LASTEXITCODE -ne 0) { throw 'dotnet test 失败' }
 
       # 框架依赖单文件（不打包 .NET，体积小；目标机器需已安装 .NET 10 Desktop Runtime）
@@ -175,7 +175,7 @@ jobs:
             "",
             "### 下载",
             "",
-            "- **NSIS 安装包** ``${{ steps.asset.outputs.installerName }}``：双击安装，每用户安装无需管理员权限，含开始菜单快捷方式、可选桌面快捷方式与卸载程序",
+            "- **NSIS 安装包** ``${{ steps.asset.outputs.installerName }}``：双击安装，每用户安装无需管理员权限，含开始菜单中英文两个启动快捷方式、可选桌面快捷方式（默认不勾选），卸载走 Windows「设置 > 应用」",
             "- **单文件版** ``${{ steps.asset.outputs.assetName }}``：框架依赖单文件，下载后直接运行",
             "",
             "### SHA256",

@@ -1,16 +1,25 @@
 # 变更日志
 
-本文件记录 SigCapture 的版本变更。格式参考 Keep a Changelog。
+本文件记录 SigxorCapture 的版本变更。格式参考 Keep a Changelog。
 
 ## [未发布]
 
 ### Added
 
-- 从燧岚工具箱（DevEnv）内置截屏模块独立为单独项目 SigCapture（显示名「燧岚截屏」），WinForms 托盘宿主 + 原生截图 / OCR / 取色浮层
+- 从燧岚工具箱（DevEnv）内置截屏模块独立为单独项目 SigxorCapture（显示名「燧岚截屏」），WinForms 托盘宿主 + 原生截图 / OCR / 取色浮层
 - 区域截屏、截图预览与工具条、复制 / 保存 PNG、OCR 文字识别与像素取色
 - 原生 WinForms 设置窗：常规（开机自启 / 启动检查更新 / 气泡通知）、快捷键（启用 / 修饰键 / 无修饰反引号）、OCR 模型（下载 / 删除 / 打开目录 / 迁移旧版模型）
 - 首次启动从旧 DevEnv 数据目录 `文档\FNSoftware\SigXor\` 只读导入设置与 OCR 模型
-- 自研自动更新与 NSIS 安装包、窗口冒烟探针 `--sigcapture-smoke`
+- 自研自动更新与 NSIS 安装包、窗口冒烟探针 `--capture-check`
+
+### Changed
+
+- 产品英文标识按 `BRAND-01`、`BRAND-07` 由 `SigCapture` 改为 `SigxorCapture`（经 `SigXorCapture` 过渡）：程序集、exe、进程、命名空间、解决方案与工程目录名、安装目录（`%LOCALAPPDATA%\Programs\SigxorCapture`）、卸载注册表键、单实例互斥体、自启值名、环境变量前缀（`SIGXORCAPTURE_*`）、自检探针参数（`--capture-check`）与仓库地址同步更新
+- 中文显示名保持「燧岚截屏」；开始菜单目录统一为无空格的 `SigxorCapture`，目录内创建「燧岚截屏」与「Sigxor Capture」两个启动快捷方式，中英文搜索都能命中；不创建卸载快捷方式，卸载改走 Windows「设置 > 应用」
+- 桌面快捷方式改为可选组件且默认不勾选；安装与卸载按 `BRAND-08` 清理改名前的 `SigXorCapture` 与更早的 `SigCapture` / 「燧岚截屏」开始菜单目录、快捷方式、桌面快捷方式、卸载项、自启值与旧安装目录
+- 安装程序按 `BRAND-05` 调整开始菜单入口：目录 `SigxorCapture` 内只创建「燧岚截屏.lnk」一个启动快捷方式，不再创建英文搜索别名「Sigxor Capture.lnk」；安装与卸载同时清理旧版英文别名快捷方式与历史桌面快捷方式
+- 数据目录改为 `文档\FNSoftware\SigxorCapture\`；首次启动新目录没有设置时依次只读导入上一轮改名前的 `文档\FNSoftware\SigXorCapture\settings.json` 与更早的 `文档\FNSoftware\SigCapture\settings.json`（旧目录不修改、不删除）；OCR 模型复用与迁移兼容旧 `SigXorCapture`、`SigCapture` 数据目录，其次为原 `文档\FNSoftware\SigXor\`
+- `NOTICE` 产品名修正为 `SigxorCapture`
 
 ## [0.1.0] - 2026-12-29
 

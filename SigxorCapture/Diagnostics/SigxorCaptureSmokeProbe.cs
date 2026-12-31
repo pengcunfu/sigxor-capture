@@ -40,6 +40,7 @@ public static class SigxorCaptureSmokeProbe
             new Toolkit.Capture.RegionSelectorWindow(null!, default, 1.0));
         Probe("Toolkit.Capture.ScreenshotPreviewWindow", () => new Toolkit.Capture.ScreenshotPreviewWindow());
         Probe("Toolkit.Capture.ScreenshotToolbarWindow", () => new Toolkit.Capture.ScreenshotToolbarWindow(screens));
+        Probe("Toolkit.Capture.LongCaptureOverlayWindow", () => new Toolkit.Capture.LongCaptureOverlayWindow(screens));
         Probe("Toolkit.Ocr.OcrResultWindow", () => new Toolkit.Ocr.OcrResultWindow(screens));
 
         string text = report.ToString();

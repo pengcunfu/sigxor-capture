@@ -32,6 +32,7 @@ public sealed class RegionSelectorWindow : Forms.Form
     private PointF _start;
     private PointF _end;
     private bool _dragging;
+    private bool _longDrag;
     private bool _settled;
 
     private bool _pressed;
@@ -88,6 +89,9 @@ public sealed class RegionSelectorWindow : Forms.Form
 
     public event EventHandler<PixelRect>? SelectionConfirmed;
     public event EventHandler? SelectionCancelled;
+
+    /// <summary>本次确认是否由「按住 Shift 拖动」触发，用于进入滚动长截图流程。</summary>
+    public bool LongScreenshotRequested { get; private set; }
 
     protected override void OnShown(EventArgs e)
     {
@@ -154,6 +158,9 @@ public sealed class RegionSelectorWindow : Forms.Form
 
         if (_dragging)
         {
+            bool longDrag = (Control.ModifierKeys & Keys.Shift) == Keys.Shift;
+            if (longDrag != _longDrag)
+                _longDrag = longDrag;
             _end = e.Location;
             Invalidate();
             return;
@@ -186,6 +193,8 @@ public sealed class RegionSelectorWindow : Forms.Form
             PixelRect rect = GetSelectionPhysical();
             if (rect.Width >= 4 && rect.Height >= 4)
             {
+                _longDrag = (Control.ModifierKeys & Keys.Shift) == Keys.Shift;
+                LongScreenshotRequested = _longDrag;
                 Confirm(rect);
             }
             else
@@ -233,7 +242,21 @@ public sealed class RegionSelectorWindow : Forms.Form
             return;
         }
 
-        if (!_dragging && !_settled && _screenshot is not null)
+        if (_dragging)
+        {
+            if (e.KeyCode is Forms.Keys.ShiftKey or Forms.Keys.LShiftKey or Forms.Keys.RShiftKey)
+            {
+                bool longDrag = (Control.ModifierKeys & Keys.Shift) == Keys.Shift;
+                if (longDrag != _longDrag)
+                {
+                    _longDrag = longDrag;
+                    Invalidate();
+                }
+                e.Handled = true;
+                return;
+            }
+        }
+        else if (!_settled && _screenshot is not null)
         {
             if (e.KeyCode == Forms.Keys.C && _cursorInside)
             {
@@ -324,8 +347,10 @@ public sealed class RegionSelectorWindow : Forms.Form
                 }
 
                 PixelRect physical = GetSelectionPhysical();
-                DrawSizeLabel(g, bw, scale, left, top, width, height,
-                    $"{physical.Width} × {physical.Height}");
+                string sizeLabel = _longDrag
+                    ? $"{physical.Width} × {physical.Height} · 长截图（松开开始滚动）"
+                    : $"{physical.Width} × {physical.Height}";
+                DrawSizeLabel(g, bw, scale, left, top, width, height, sizeLabel);
             }
         }
 
@@ -371,7 +396,7 @@ public sealed class RegionSelectorWindow : Forms.Form
 
     private void DrawHint(Graphics g, int clientWidth, double scale)
     {
-        const string hint = "悬停高亮窗口 / 控件，单击直接截取 · 拖动自由框选 · 双击截全屏 · Esc/右键取消";
+        const string hint = "悬停高亮窗口 / 控件，单击直接截取 · 拖动自由框选 · 按住 Shift 拖动滚动长截图 · 双击截全屏 · Esc/右键取消";
         using var font = new Font("Microsoft YaHei UI", 13f * (float)scale, FontStyle.Regular, GraphicsUnit.Pixel);
         SizeF textSize = g.MeasureString(hint, font);
         float padX = 12f * (float)scale;

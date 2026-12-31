@@ -15,10 +15,23 @@ public static class ScreenCaptureService
     public static Bitmap? CaptureVirtualDesktop()
     {
         Rectangle virtualScreen = Forms.SystemInformation.VirtualScreen;
-        if (virtualScreen.Width <= 0 || virtualScreen.Height <= 0)
+        return CaptureRegion(virtualScreen.Left, virtualScreen.Top, virtualScreen.Width, virtualScreen.Height);
+    }
+
+    /// <summary>截取虚拟桌面坐标系中的指定矩形区域（滚动长截图逐帧取图用）。</summary>
+    public static Bitmap? CaptureScreenRect(PixelRect rect)
+    {
+        if (rect.IsEmpty)
+            return null;
+        return CaptureRegion(rect.X, rect.Y, rect.Width, rect.Height);
+    }
+
+    private static Bitmap? CaptureRegion(int x, int y, int width, int height)
+    {
+        if (width <= 0 || height <= 0)
             return null;
 
-        var bitmap = new Bitmap(virtualScreen.Width, virtualScreen.Height, PixelFormat.Format32bppRgb);
+        var bitmap = new Bitmap(width, height, PixelFormat.Format32bppRgb);
         try
         {
             using Graphics graphics = Graphics.FromImage(bitmap);
@@ -27,8 +40,7 @@ public static class ScreenCaptureService
             try
             {
                 if (screenDc == IntPtr.Zero
-                    || !BitBlt(destDc, 0, 0, virtualScreen.Width, virtualScreen.Height,
-                               screenDc, virtualScreen.Left, virtualScreen.Top, SrcCopy))
+                    || !BitBlt(destDc, 0, 0, width, height, screenDc, x, y, SrcCopy))
                 {
                     bitmap.Dispose();
                     return null;

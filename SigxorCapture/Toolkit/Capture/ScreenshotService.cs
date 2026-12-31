@@ -1,9 +1,12 @@
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
 using SigxorCapture.Core;
 using SigxorCapture.Infrastructure;
 using SigxorCapture.Services;
+using SigxorCapture.Toolkit.Annotation;
 using SigxorCapture.Toolkit.Ocr;
 using Forms = System.Windows.Forms;
 
@@ -11,6 +14,12 @@ namespace SigxorCapture.Toolkit.Capture;
 
 public sealed class ScreenshotService : IDisposable
 {
+    private const int MaxLongSteps = 80;
+    private const int MaxLongHeight = 20000;
+    private const long MaxLongDurationMs = 60000;
+    private const int MouseEventWheel = 0x0800;
+    private const int WheelNotch = 120;
+
     private readonly SettingsService _settings;
     private readonly ScreenService _screens;
     private readonly IDisposable _hotkeyRegistration;
@@ -19,6 +28,7 @@ public sealed class ScreenshotService : IDisposable
     private ScreenshotPreviewWindow? _preview;
     private ScreenshotToolbarWindow? _toolbar;
     private OcrResultWindow? _ocrWindow;
+    private LongCaptureOverlayWindow? _longOverlay;
     private OcrEngine? _ocrEngine;
     private string? _lastPickedColor;
     private Bitmap? _fullImage;
@@ -29,6 +39,8 @@ public sealed class ScreenshotService : IDisposable
     private bool _isCapturing;
     private bool _closing;
     private bool _disposed;
+    private bool _longCaptureRunning;
+    private bool _longCaptureCancel;
 
     public ScreenshotService(
         SettingsService settings,
@@ -60,15 +72,9 @@ public sealed class ScreenshotService : IDisposable
 
         if (vkCode == GlobalHotkeyService.VK_ESCAPE)
         {
-            if (_preview?.IsColorPicking == true)
-            {
-                UiDispatcher.Post(EndColorPick);
-                return true;
-            }
-
             if (_isCapturing)
             {
-                UiDispatcher.Post(CancelCapture);
+                UiDispatcher.Post(HandleEscapeKey);
                 return true;
             }
         }
@@ -77,6 +83,51 @@ public sealed class ScreenshotService : IDisposable
     }
 
     private bool OnKeyUp(int vkCode) => false;
+
+    /// <summary>
+    /// Esc 的分级处理：先结束取色 / 取消长截图，再交给选区窗、工具条菜单、标注交互，
+    /// 最后才结束整个截图流程。
+    /// </summary>
+    private void HandleEscapeKey()
+    {
+        if (_disposed) return;
+
+        if (_preview?.IsColorPicking == true)
+        {
+            EndColorPick();
+            return;
+        }
+
+        if (_longCaptureRunning)
+        {
+            _longCaptureCancel = true;
+            return;
+        }
+
+        if (_selector is not null)
+        {
+            CancelCapture();
+            return;
+        }
+
+        if (_toolbar?.CloseOpenMenu() == true)
+            return;
+
+        if (_preview is not null)
+        {
+            if (_preview.IsEscapeSuppressed)
+                return;
+            if (_preview.HasPendingInteraction)
+            {
+                _preview.HandleEscape();
+                SyncToolbarState();
+                return;
+            }
+        }
+
+        if (_isCapturing)
+            CancelCapture();
+    }
 
     private bool MatchesCaptureShortcut(CaptureSettings capture)
     {
@@ -151,12 +202,26 @@ public sealed class ScreenshotService : IDisposable
         }
     }
 
-    private void OnSelectionConfirmed(object? sender, PixelRect localRect)
+    private async void OnSelectionConfirmed(object? sender, PixelRect localRect)
     {
         if (_disposed || _fullImage is null || !_isCapturing) return;
 
+        bool longRequested = _selector?.LongScreenshotRequested == true;
+        var screenRect = new PixelRect(
+            _virtualBounds.X + localRect.X,
+            _virtualBounds.Y + localRect.Y,
+            localRect.Width,
+            localRect.Height);
+
         try
         {
+            if (longRequested)
+            {
+                CloseSelector();
+                await RunScrollCaptureAsync(screenRect);
+                return;
+            }
+
             Bitmap? region = ScreenCaptureService.Crop(_fullImage, localRect);
             if (region is null)
             {
@@ -166,11 +231,7 @@ public sealed class ScreenshotService : IDisposable
             }
 
             _regionImage = region;
-            _selectionScreenRect = new PixelRect(
-                _virtualBounds.X + localRect.X,
-                _virtualBounds.Y + localRect.Y,
-                localRect.Width,
-                localRect.Height);
+            _selectionScreenRect = screenRect;
 
             // 先显示预览与工具条，再关掉选区窗，中间不露出未遮罩的桌面，避免松手后闪一下。
             OpenPreviewAndToolbar();
@@ -182,6 +243,253 @@ public sealed class ScreenshotService : IDisposable
             FinishCapture();
         }
     }
+
+    /// <summary>
+    /// 滚动长截图：把光标移到选区内逐格滚轮向下，逐帧截取选区并与上一帧对齐拼接，
+    /// 直到画面不再变化、无法对齐、达到限制或用户按 Esc / 右键结束。
+    /// </summary>
+    private async Task RunScrollCaptureAsync(PixelRect region)
+    {
+        _longCaptureRunning = true;
+        _longCaptureCancel = false;
+
+        var overlay = new LongCaptureOverlayWindow(_screens);
+        _longOverlay = overlay;
+        overlay.StopRequested += OnLongCaptureStopRequested;
+        overlay.ShowAt(region);
+        overlay.SetStatus("滚动截图中… 向下滚动页面", "Esc / 右键结束");
+        bool overlayInsideRegion = overlay.Bounds.Intersects(region);
+
+        var frames = new List<ScrollFrame>();
+        var segments = new List<ScrollSegment>();
+        Bitmap? result = null;
+        bool cancelled = false;
+
+        try
+        {
+            // 关闭选区窗后稍等片刻，确保桌面恢复原样再取首帧。
+            await Task.Delay(90);
+            if (!_isCapturing)
+                return;
+
+            ScrollFrame? first = await CaptureLongFrameAsync(region, overlay, overlayInsideRegion);
+            if (first is null)
+            {
+                Notify("长截图失败", "无法捕获选区画面。");
+                FinishCapture();
+                return;
+            }
+
+            frames.Add(first);
+            segments.Add(new ScrollSegment(first, 0, first.Height, 0));
+            int totalHeight = first.Height;
+            ScrollFrame lastAccepted = first;
+
+            GetCursorPos(out NativePoint originalCursor);
+            SetCursorPos(region.X + region.Width / 2, region.Y + region.Height / 2);
+
+            int step = 0;
+            int stallCount = 0;
+            int delayMs = 320;
+            long startTicks = Environment.TickCount64;
+
+            try
+            {
+                RefreshLongOverlay(overlay, totalHeight);
+
+                while (!_longCaptureCancel && _isCapturing
+                    && step < MaxLongSteps && totalHeight < MaxLongHeight
+                    && Environment.TickCount64 - startTicks < MaxLongDurationMs)
+                {
+                    step++;
+                    ScrollWheelDown();
+                    await Task.Delay(delayMs);
+                    if (_longCaptureCancel || !_isCapturing) break;
+
+                    ScrollFrame? next = await CaptureLongFrameAsync(region, overlay, overlayInsideRegion);
+                    if (next is null) break;
+                    frames.Add(next);
+
+                    if (ScrollStitcher.FramesEqual(
+                            lastAccepted.Pixels, lastAccepted.Width, lastAccepted.Height, lastAccepted.Stride,
+                            next.Pixels, next.Height, next.Stride))
+                    {
+                        // 页面没有继续滚动（到底 / 滚轮未生效）：多等一会儿再试，连续无变化则结束。
+                        stallCount++;
+                        if (stallCount >= 2) break;
+                        delayMs = Math.Min(700, delayMs + 150);
+                        continue;
+                    }
+
+                    int overlap = ScrollStitcher.FindOverlap(
+                        lastAccepted.Pixels, lastAccepted.Width, lastAccepted.Height, lastAccepted.Stride,
+                        next.Pixels, next.Width, next.Height, next.Stride);
+                    int newRows = next.Height - overlap;
+                    if (overlap <= 0 || newRows < 2)
+                    {
+                        // 无法与上一帧对齐（滚动幅度过大或画面突变）：保留已拼接部分结束。
+                        break;
+                    }
+
+                    stallCount = 0;
+                    delayMs = 320;
+                    segments.Add(new ScrollSegment(next, overlap, newRows, totalHeight));
+                    totalHeight += newRows;
+                    lastAccepted = next;
+                    RefreshLongOverlay(overlay, totalHeight);
+                }
+            }
+            finally
+            {
+                SetCursorPos(originalCursor.X, originalCursor.Y);
+            }
+
+            cancelled = _longCaptureCancel && segments.Count <= 1;
+            if (_isCapturing && !cancelled)
+                result = ComposeLongImage(region.Width, totalHeight, segments);
+        }
+        catch (Exception ex)
+        {
+            Notify("长截图失败", ex.Message);
+        }
+        finally
+        {
+            CloseLongOverlay();
+            foreach (ScrollFrame frame in frames)
+                frame.Dispose();
+            _longCaptureRunning = false;
+        }
+
+        if (!_isCapturing)
+        {
+            result?.Dispose();
+            return;
+        }
+
+        if (cancelled || result is null)
+        {
+            result?.Dispose();
+            FinishCapture();
+            return;
+        }
+
+        _regionImage = result;
+        _selectionScreenRect = region;
+        OpenPreviewAndToolbar();
+    }
+
+    private void OnLongCaptureStopRequested(object? sender, EventArgs e) => _longCaptureCancel = true;
+
+    private static async Task<ScrollFrame?> CaptureLongFrameAsync(
+        PixelRect region,
+        LongCaptureOverlayWindow overlay,
+        bool overlayInsideRegion)
+    {
+        bool suspended = false;
+        if (overlayInsideRegion && !overlay.IsDisposed && overlay.Visible)
+        {
+            overlay.SuspendOverlay();
+            suspended = true;
+            await Task.Delay(60);
+        }
+
+        Bitmap? bitmap = null;
+        try
+        {
+            bitmap = ScreenCaptureService.CaptureScreenRect(region);
+            if (bitmap is null) return null;
+            byte[] pixels = ReadPixels(bitmap, out int stride);
+            return new ScrollFrame(bitmap, pixels, stride);
+        }
+        catch
+        {
+            bitmap?.Dispose();
+            return null;
+        }
+        finally
+        {
+            if (suspended && !overlay.IsDisposed)
+                overlay.ResumeOverlay();
+        }
+    }
+
+    private static byte[] ReadPixels(Bitmap bitmap, out int stride)
+    {
+        var rect = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
+        BitmapData data = bitmap.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+        try
+        {
+            stride = data.Stride;
+            int length = stride * bitmap.Height;
+            byte[] buffer = new byte[length];
+            Marshal.Copy(data.Scan0, buffer, 0, length);
+            return buffer;
+        }
+        finally
+        {
+            bitmap.UnlockBits(data);
+        }
+    }
+
+    private static void ScrollWheelDown() =>
+        mouse_event(MouseEventWheel, 0, 0, -WheelNotch, UIntPtr.Zero);
+
+    private static void RefreshLongOverlay(LongCaptureOverlayWindow overlay, int totalHeight)
+    {
+        if (overlay.IsDisposed) return;
+        overlay.SetStatus("滚动截图中… 向下滚动页面", $"已拼接 {totalHeight}px · Esc / 右键结束");
+    }
+
+    private static Bitmap? ComposeLongImage(int width, int totalHeight, List<ScrollSegment> segments)
+    {
+        if (width <= 0 || totalHeight <= 0 || segments.Count == 0)
+            return null;
+
+        var result = new Bitmap(width, totalHeight, PixelFormat.Format32bppRgb);
+        try
+        {
+            using Graphics g = Graphics.FromImage(result);
+            g.CompositingMode = CompositingMode.SourceCopy;
+            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            foreach (ScrollSegment segment in segments)
+            {
+                var dest = new Rectangle(0, segment.DestY, width, segment.Height);
+                var src = new Rectangle(0, segment.SrcTop, width, segment.Height);
+                g.DrawImage(segment.Frame.Bitmap, dest, src, GraphicsUnit.Pixel);
+            }
+            return result;
+        }
+        catch
+        {
+            result.Dispose();
+            return null;
+        }
+    }
+
+    private sealed class ScrollFrame : IDisposable
+    {
+        public ScrollFrame(Bitmap bitmap, byte[] pixels, int stride)
+        {
+            Bitmap = bitmap;
+            Pixels = pixels;
+            Stride = stride;
+        }
+
+        public Bitmap Bitmap { get; }
+
+        public byte[] Pixels { get; }
+
+        public int Stride { get; }
+
+        public int Width => Bitmap.Width;
+
+        public int Height => Bitmap.Height;
+
+        public void Dispose() => Bitmap.Dispose();
+    }
+
+    private readonly record struct ScrollSegment(ScrollFrame Frame, int SrcTop, int Height, int DestY);
 
     private void PrewarmSelectionResultWindows()
     {
@@ -210,6 +518,7 @@ public sealed class ScreenshotService : IDisposable
         _preview.FormClosed += OnPreviewClosed;
         _preview.ColorCopied += OnColorCopied;
         _preview.ColorPickEnded += OnColorPickEnded;
+        _preview.StateChanged += OnPreviewStateChanged;
         _preview.ShowAt(_regionImage, _selectionScreenRect, scale);
 
         _toolbar ??= new ScreenshotToolbarWindow(_screens);
@@ -218,10 +527,74 @@ public sealed class ScreenshotService : IDisposable
         _toolbar.CopyRequested += OnCopyRequested;
         _toolbar.SaveRequested += OnSaveRequested;
         _toolbar.DoneRequested += OnDoneRequested;
+        _toolbar.ToolRequested += OnToolRequested;
+        _toolbar.UndoRequested += OnUndoRequested;
+        _toolbar.RedoRequested += OnRedoRequested;
+        _toolbar.StyleChanged += OnStyleChanged;
         _toolbar.ShowAt(_selectionScreenRect);
         _toolbar.SetIdle();
         _toolbar.SetOcrEnabled(true);
         _toolbar.SetColorPickEnabled(true);
+        SyncToolbarState();
+    }
+
+    private void OnPreviewStateChanged(object? sender, EventArgs e) => SyncToolbarState();
+
+    private void SyncToolbarState()
+    {
+        if (_toolbar is null || _preview is null) return;
+        AnnotationTool tool = _preview.Tool;
+        bool textActive = tool == AnnotationTool.Text || _preview.SelectedShape is TextShape;
+        _toolbar.SetAnnotationState(
+            tool,
+            _preview.ActiveStyle,
+            _preview.CanUndo,
+            _preview.CanRedo,
+            textActive);
+    }
+
+    private void OnToolRequested(object? sender, AnnotationTool tool)
+    {
+        if (_preview is null) return;
+        _preview.SetTool(tool);
+        SyncToolbarState();
+    }
+
+    private void OnUndoRequested(object? sender, EventArgs e)
+    {
+        _preview?.Undo();
+        SyncToolbarState();
+    }
+
+    private void OnRedoRequested(object? sender, EventArgs e)
+    {
+        _preview?.Redo();
+        SyncToolbarState();
+    }
+
+    private void OnStyleChanged(object? sender, AnnotationStyle style)
+    {
+        if (_preview is null) return;
+        _preview.ApplyStyle(style);
+        SyncToolbarState();
+    }
+
+    /// <summary>把原图与当前标注合成为独立位图副本（调用方负责释放）。</summary>
+    private Bitmap? RenderOutput()
+    {
+        if (_preview is { IsDisposed: false } preview && preview.Visible)
+        {
+            Bitmap? output = preview.CommitAndRender();
+            if (output is not null)
+            {
+                SyncToolbarState();
+                return output;
+            }
+        }
+
+        if (_regionImage is null) return null;
+        return ScreenCaptureService.Crop(
+            _regionImage, new PixelRect(0, 0, _regionImage.Width, _regionImage.Height));
     }
 
     private void OnPreviewPositionChanged(object? sender, PixelRect rect)
@@ -239,8 +612,9 @@ public sealed class ScreenshotService : IDisposable
 
     private void OnCopyRequested(object? sender, EventArgs e)
     {
-        if (_regionImage is null) return;
-        bool copied = ScreenCaptureService.CopyToClipboard(_regionImage);
+        using Bitmap? output = RenderOutput();
+        if (output is null) return;
+        bool copied = ScreenCaptureService.CopyToClipboard(output);
         FinishCapture();
         Notify(copied ? "已复制" : "复制失败",
             copied ? "选区图片已复制到剪贴板。" : "无法写入剪贴板。");
@@ -248,7 +622,8 @@ public sealed class ScreenshotService : IDisposable
 
     private void OnSaveRequested(object? sender, EventArgs e)
     {
-        if (_regionImage is null) return;
+        using Bitmap? output = RenderOutput();
+        if (output is null) return;
 
         try
         {
@@ -266,7 +641,7 @@ public sealed class ScreenshotService : IDisposable
             Forms.DialogResult result = _toolbar is null ? dialog.ShowDialog() : dialog.ShowDialog(_toolbar);
             if (result != Forms.DialogResult.OK) return;
 
-            ScreenCaptureService.SavePng(_regionImage, dialog.FileName);
+            ScreenCaptureService.SavePng(output, dialog.FileName);
             _toolbar?.ShowToast($"已保存: {Path.GetFileName(dialog.FileName)}");
             Notify("已保存", dialog.FileName);
         }
@@ -283,15 +658,17 @@ public sealed class ScreenshotService : IDisposable
     {
         if (_regionImage is null || _ocrBusy || _ocrWindow is not null) return;
 
+        Bitmap? output = RenderOutput();
+        if (output is null) return;
+
         _ocrBusy = true;
-        Bitmap image = _regionImage;
         ShowOcrResultDialog();
 
         try
         {
             _ocrEngine ??= new OcrEngine();
             string? text = await _ocrEngine.RecognizeAsync(
-                image,
+                output,
                 message => UiDispatcher.Post(() => _ocrWindow?.SetBusy(message)));
 
             if (string.IsNullOrWhiteSpace(text))
@@ -316,6 +693,7 @@ public sealed class ScreenshotService : IDisposable
         }
         finally
         {
+            output.Dispose();
             _ocrBusy = false;
         }
     }
@@ -388,6 +766,7 @@ public sealed class ScreenshotService : IDisposable
     public void CancelCapture()
     {
         if (!_isCapturing) return;
+        _longCaptureCancel = true;
         FinishCapture();
     }
 
@@ -395,9 +774,11 @@ public sealed class ScreenshotService : IDisposable
     {
         if (_closing) return;
         _closing = true;
+        _longCaptureCancel = true;
         try
         {
             CloseSelector();
+            CloseLongOverlay();
             CloseOcrWindow();
             ClosePreview();
             CloseToolbar();
@@ -426,6 +807,15 @@ public sealed class ScreenshotService : IDisposable
         CloseWindowSafely(selector);
     }
 
+    private void CloseLongOverlay()
+    {
+        if (_longOverlay is null) return;
+        LongCaptureOverlayWindow overlay = _longOverlay;
+        _longOverlay = null;
+        overlay.StopRequested -= OnLongCaptureStopRequested;
+        CloseWindowSafely(overlay);
+    }
+
     private void ClosePreview()
     {
         if (_preview is null) return;
@@ -435,6 +825,7 @@ public sealed class ScreenshotService : IDisposable
         preview.FormClosed -= OnPreviewClosed;
         preview.ColorCopied -= OnColorCopied;
         preview.ColorPickEnded -= OnColorPickEnded;
+        preview.StateChanged -= OnPreviewStateChanged;
         CloseWindowSafely(preview);
     }
 
@@ -461,6 +852,10 @@ public sealed class ScreenshotService : IDisposable
         toolbar.CopyRequested -= OnCopyRequested;
         toolbar.SaveRequested -= OnSaveRequested;
         toolbar.DoneRequested -= OnDoneRequested;
+        toolbar.ToolRequested -= OnToolRequested;
+        toolbar.UndoRequested -= OnUndoRequested;
+        toolbar.RedoRequested -= OnRedoRequested;
+        toolbar.StyleChanged -= OnStyleChanged;
         CloseWindowSafely(toolbar);
     }
 
@@ -514,6 +909,13 @@ public sealed class ScreenshotService : IDisposable
     private const int VkLWin = 0x5B;
     private const int VkRWin = 0x5C;
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativePoint
+    {
+        public int X;
+        public int Y;
+    }
+
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int vKey);
 
@@ -522,4 +924,13 @@ public sealed class ScreenshotService : IDisposable
 
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
+    [DllImport("user32.dll")]
+    private static extern void mouse_event(uint dwFlags, uint dx, uint dy, int dwData, UIntPtr dwExtraInfo);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetCursorPos(int x, int y);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out NativePoint point);
 }

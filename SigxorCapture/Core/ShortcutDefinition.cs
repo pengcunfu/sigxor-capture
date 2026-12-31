@@ -7,6 +7,15 @@ public static class ShortcutDefinition
     public const string CaptureCtrlShift = "ctrl+shift";
     public const string CaptureWin = "win";
 
+    /// <summary>设置页与冲突处理对话框共用的修饰键选项。</summary>
+    public static readonly (string Value, string Label)[] CaptureModifierOptions =
+    [
+        (CaptureAlt, "Alt + `"),
+        (CaptureCtrl, "Ctrl + `"),
+        (CaptureCtrlShift, "Ctrl + Shift + `"),
+        (CaptureWin, "Win + `"),
+    ];
+
     /// <summary>
     /// 把低级键盘钩子可能上报的通用修饰键码（VK_SHIFT / VK_CONTROL / VK_MENU）修正为
     /// 左右专用码。部分输入栈（远程桌面、键盘驱动、输入法）只给通用码，扩展键标志

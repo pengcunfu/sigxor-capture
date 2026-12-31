@@ -12,6 +12,7 @@
 - 原生 WinForms 设置窗：常规（开机自启 / 启动检查更新 / 气泡通知）、快捷键（启用 / 修饰键 / 无修饰反引号）、OCR 模型（下载 / 删除 / 打开目录 / 迁移旧版模型）
 - 首次启动从旧 DevEnv 数据目录 `文档\FNSoftware\SigXor\` 只读导入设置与 OCR 模型
 - 自研自动更新与 NSIS 安装包、窗口冒烟探针 `--capture-check`
+- 截屏快捷键系统级绑定与冲突处理：启动与保存设置时用 `RegisterHotKey` 注册快捷键并检测冲突；被其它程序占用时弹出对话框让用户选择「强制占用」（本程序运行期间由低级键盘钩子抢先拦截、屏蔽冲突程序，并记住选择，下次启动不再询问）或切换到其它空闲组合；设置窗快捷键页显示当前绑定状态
 
 ### Changed
 
@@ -21,6 +22,10 @@
 - 安装程序按 `BRAND-05` 调整开始菜单入口：目录 `SigxorCapture` 内只创建「燧岚截屏.lnk」一个启动快捷方式，不再创建英文搜索别名「Sigxor Capture.lnk」；安装与卸载同时清理旧版英文别名快捷方式与历史桌面快捷方式
 - 数据目录改为 `文档\FNSoftware\SigxorCapture\`；首次启动新目录没有设置时依次只读导入上一轮改名前的 `文档\FNSoftware\SigXorCapture\settings.json` 与更早的 `文档\FNSoftware\SigCapture\settings.json`（旧目录不修改、不删除）；OCR 模型复用与迁移兼容旧 `SigXorCapture`、`SigCapture` 数据目录，其次为原 `文档\FNSoftware\SigXor\`
 - `NOTICE` 产品名修正为 `SigxorCapture`
+
+### Fixed
+
+- 修复点击截图工具条「完成」后全局快捷键失效的问题：热键看门狗原本在线程池线程重挂 `WH_KEYBOARD_LL` 钩子，钩子挂到没有消息泵的线程上后不再收到任何按键；现在看门狗与 `GlobalHotkeyService` 都会切回 UI 线程安装 / 重挂钩子
 
 ## [0.1.0] - 2026-12-29
 

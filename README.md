@@ -1,4 +1,11 @@
+<img src="SigxorCapture/Resources/icon-256.png" width="96" alt="SigxorCapture 图标" />
+
 # SigxorCapture
+
+[![Release](https://img.shields.io/github/v/release/pengcunfu/sigxor-capture?label=release)](https://github.com/pengcunfu/sigxor-capture/releases/latest)
+[![License](https://img.shields.io/github/license/pengcunfu/sigxor-capture?label=license)](LICENSE)
+[![Release workflow](https://img.shields.io/github/actions/workflow/status/pengcunfu/sigxor-capture/release.yml?label=release%20workflow)](https://github.com/pengcunfu/sigxor-capture/actions/workflows/release.yml)
+![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64-blue)
 
 Windows 上的截屏工具（显示名「燧岚截屏」）：区域截图、OCR 文字识别与像素取色，支持复制到剪贴板与保存 PNG。从燧岚工具箱（DevEnv）内置截屏模块独立出来的纯 .NET 桌面应用：WinForms 托盘宿主 + 原生 WinForms / GDI+ 浮层，不使用 WPF / WebView2。
 
@@ -40,6 +47,10 @@ Windows 上的截屏工具（显示名「燧岚截屏」）：区域截图、OCR
 
 两种方式都需要目标机器已安装 .NET 10 Desktop Runtime（x64）。
 
+## 快速开始
+
+运行程序后按全局热键（默认 `Alt + \``）拖选屏幕区域，或从托盘菜单选择「区域截屏」；预览窗可复制、保存或执行 OCR。
+
 ## 常用命令
 
 ```bash
@@ -58,6 +69,23 @@ make clean        # 清理构建产物
 - Windows 10 / 11 x64
 - .NET 10 Desktop Runtime（框架依赖发布）
 
-## 许可
+## 参与贡献
 
-Apache-2.0，见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。
+欢迎提交 [Issue](https://github.com/pengcunfu/sigxor-capture/issues) 与 Pull Request：
+
+1. Fork 本仓库并创建特性分支。
+2. 保持改动聚焦，并在 [CHANGELOG.md](CHANGELOG.md) 中记录用户可见变更（`COMMIT-06`）。
+3. 提交前运行 `make verify` 与 `make test`，确保全部通过。
+4. 提交 Pull Request，说明改动内容与验证方式；提交信息使用中文，格式为 `类型: 标题`（如 `功能: ...`、`修复: ...`、`重构: ...`）。
+
+开发约定、常用命令与文档索引见 [AGENTS.md](AGENTS.md)。
+
+## 安全
+
+发现安全漏洞请勿在公开 Issue 中披露，请通过 [GitHub Security Advisories](https://github.com/pengcunfu/sigxor-capture/security/advisories/new) 私下报告，或邮件联系 <contact@fireneb.com>。
+
+截图、OCR 结果与设置保存在本机 `文档\FNSoftware\SigxorCapture\`，程序不收集、不上传使用数据；联网仅用于检查更新与下载 OCR 模型。
+
+## 许可证
+
+本项目采用 [Apache License 2.0](LICENSE) 许可，随包附带 [NOTICE](NOTICE)。版权归属 pengcunfu，第三方依赖的许可证见各依赖项目。

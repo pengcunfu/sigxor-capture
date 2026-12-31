@@ -17,12 +17,7 @@ public sealed class SettingsWindow : Forms.Form
     public static SettingsWindow? Current { get; private set; }
 
     private static readonly (string Value, string Label)[] CaptureModifiers =
-    [
-        (ShortcutDefinition.CaptureAlt, "Alt + `"),
-        (ShortcutDefinition.CaptureCtrl, "Ctrl + `"),
-        (ShortcutDefinition.CaptureCtrlShift, "Ctrl + Shift + `"),
-        (ShortcutDefinition.CaptureWin, "Win + `"),
-    ];
+        ShortcutDefinition.CaptureModifierOptions;
 
     private readonly SettingsService _settings;
     private readonly Action _onSaved;
@@ -35,6 +30,7 @@ public sealed class SettingsWindow : Forms.Form
     private readonly Forms.ComboBox _modifier = new() { DropDownStyle = Forms.ComboBoxStyle.DropDownList, Width = 220 };
     private readonly Forms.CheckBox _bareBacktick = new() { Text = "无修饰反引号（兼容笔记本 Fn + `，与其它程序单键快捷键冲突时关闭）", AutoSize = true };
     private readonly Forms.Label _shortcutHint = new() { AutoSize = true };
+    private readonly Forms.Label _bindingStatus = new() { AutoSize = true };
 
     private readonly Forms.Label _modelStatus = new() { AutoSize = true };
     private readonly Forms.ProgressBar _modelProgress = new() { Style = Forms.ProgressBarStyle.Marquee, Visible = false, Width = 360, Height = 16 };
@@ -112,6 +108,7 @@ public sealed class SettingsWindow : Forms.Form
         AddRow(hotkeys, 1, new Forms.Label { Text = "截屏修饰键：", AutoSize = true, Anchor = Forms.AnchorStyles.Left }, _modifier);
         AddRow(hotkeys, 2, _bareBacktick);
         AddRow(hotkeys, 3, new Forms.Label { Text = "当前组合：", AutoSize = true }, _shortcutHint);
+        AddRow(hotkeys, 4, new Forms.Label { Text = "绑定状态：", AutoSize = true }, _bindingStatus);
         tabs.TabPages.Add(new Forms.TabPage("快捷键") { Controls = { hotkeys } });
 
         // ---- OCR 模型 ----
@@ -191,6 +188,21 @@ public sealed class SettingsWindow : Forms.Form
         _bareBacktick.Checked = s.Capture.AllowBareBacktick;
         UpdateShortcutHint();
     }
+
+    /// <summary>按最新设置刷新快捷键页（冲突处理里改选了组合或强制占用后调用）。</summary>
+    public void RefreshShortcutFromSettings()
+    {
+        AppSettings s = _settings.Current;
+        _captureEnabled.Checked = s.Capture.Enabled;
+        string modifier = ShortcutDefinition.NormalizeCaptureModifier(s.Capture.Modifier);
+        int index = Array.FindIndex(CaptureModifiers, item => item.Value == modifier);
+        _modifier.SelectedIndex = index >= 0 ? index : 0;
+        _bareBacktick.Checked = s.Capture.AllowBareBacktick;
+        UpdateShortcutHint();
+    }
+
+    /// <summary>更新快捷键绑定状态文案（由 App 在绑定 / 冲突处理后调用）。</summary>
+    public void SetBindingStatus(string text) => _bindingStatus.Text = text;
 
     private void UpdateShortcutHint()
     {

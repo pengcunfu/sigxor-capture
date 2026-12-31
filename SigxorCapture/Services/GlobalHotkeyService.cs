@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using SigxorCapture.Core;
+using SigxorCapture.Infrastructure;
 
 namespace SigxorCapture.Services;
 
@@ -40,6 +41,16 @@ public sealed class GlobalHotkeyService : IDisposable
     public bool Install()
     {
         if (_hookId != IntPtr.Zero) return true;
+
+        // WH_KEYBOARD_LL 的回调由系统投递到安装线程的消息循环；线程池线程没有消息泵，
+        // 钩子挂上去也永远收不到按键，所以统一回到 UI 线程安装。
+        if (!UiDispatcher.CheckAccess())
+        {
+            bool installed = false;
+            UiDispatcher.Send(() => installed = Install());
+            return installed;
+        }
+
         _hookId = SetWindowsHookEx(WH_KEYBOARD_LL, _proc, GetModuleHandle(null), 0);
         return _hookId != IntPtr.Zero;
     }
@@ -57,16 +68,37 @@ public sealed class GlobalHotkeyService : IDisposable
     /// 且没有 API 能查询钩子是否还在；UI 线程被 WebView2 初始化等阻塞时
     /// 就会触发，表现为截图偶发失灵。宿主用定时器周期性调用这里。
     /// </summary>
-    public bool Reinstall()
+    public bool Reinstall() => ReinstallCore(defer: true);
+
+    /// <summary>
+    /// 立即重挂钩子（不因刚按过键而推迟）。SetWindowsHookEx 会把新钩子插到钩子链最前面，
+    /// 切换 / 强制占用快捷键后调用它，让本程序优先于其它钩子收到按键。
+    /// </summary>
+    public bool ReinstallImmediate() => ReinstallCore(defer: false);
+
+    private bool ReinstallCore(bool defer)
     {
+        // 看门狗定时器等后台线程也必须切回 UI 线程：在无线程消息循环的线程上重挂，
+        // 新钩子不会再收到任何按键，快捷键会彻底失效。
+        if (!UiDispatcher.CheckAccess())
+        {
+            bool reinstalled = false;
+            UiDispatcher.Send(() => reinstalled = ReinstallCore(defer));
+            return reinstalled;
+        }
+
         // 刚有按键（连续打字）时跳过这一轮，避免在按下与抬起之间换钩子。
         // 钩子已经被系统卸载时收不到事件，_lastEventTick 不会更新，不受影响。
-        if (Environment.TickCount64 - Volatile.Read(ref _lastEventTick) < 1000)
+        if (defer && ShouldDeferReinstall(Environment.TickCount64, Volatile.Read(ref _lastEventTick)))
             return IsInstalled;
 
         Uninstall();
         return Install();
     }
+
+    /// <summary>距上一次按键不足 1 秒时推迟重挂，避免在按下与抬起之间更换钩子。</summary>
+    public static bool ShouldDeferReinstall(long nowTick, long lastEventTick) =>
+        nowTick - lastEventTick < 1000;
 
     private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {

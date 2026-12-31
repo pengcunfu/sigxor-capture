@@ -1,3 +1,4 @@
+using SigxorCapture.Core;
 using SigxorCapture.Infrastructure;
 using SigxorCapture.Services;
 using SigxorCapture.Toolkit.Capture;
@@ -17,6 +18,7 @@ internal sealed class App : ApplicationContext
     private readonly GlobalHotkeyRouter _hotkeyRouter = new();
     private readonly ScreenService _screens = new();
     private readonly GlobalHotkeyService _hotkeys;
+    private readonly HotkeyBindingService _hotkeyBinding;
     private readonly ScreenshotService _screenshotService;
     private System.Threading.Timer? _hotkeyWatchdog;
     private TrayIconHost? _tray;
@@ -44,6 +46,8 @@ internal sealed class App : ApplicationContext
         _screenshotService = new ScreenshotService(_settings, _hotkeyRouter, _screens);
         _screenshotService.NotificationRequested += (title, message) =>
             PostToUi(() => Notify(title, message));
+        // 系统热键消息兜底：正常情况下按键已在低级键盘钩子里被拦截并直接触发截屏。
+        _hotkeyBinding = new HotkeyBindingService(() => PostToUi(StartCapture));
 
         _hotkeys.Install();
         StartHotkeyWatchdog();
@@ -60,6 +64,9 @@ internal sealed class App : ApplicationContext
 
         if (!StartupHooks.SilentStart)
             ShowSettings();
+
+        // 启动时在系统层面绑定截屏快捷键；有冲突时等窗口显示后弹窗让用户选择。
+        PostToUi(() => ApplyCaptureShortcut(VisibleSettingsWindow()));
 
         NotifyStartupHooks();
         _ = RunAutoUpdateCheckAsync();
@@ -107,6 +114,7 @@ internal sealed class App : ApplicationContext
             if (_settingsWindow.WindowState == Forms.FormWindowState.Minimized)
                 _settingsWindow.WindowState = Forms.FormWindowState.Normal;
             _settingsWindow.Activate();
+            UpdateBindingStatus();
         }
         catch (Exception ex)
         {
@@ -118,12 +126,100 @@ internal sealed class App : ApplicationContext
     {
         _settings.Save();
         AutostartHelper.Set(_settings.Current.AutoStartEnabled);
-        _hotkeys.Reinstall();
+        ApplyCaptureShortcut(VisibleSettingsWindow());
+        _settingsWindow?.RefreshShortcutFromSettings();
+        UpdateBindingStatus();
     }
 
     #endregion
 
     #region 热键
+
+    /// <summary>
+    /// 绑定截屏快捷键。快捷键必须绑定成功：系统层面注册失败（被其它程序占用）时，
+    /// 让用户选择「强制占用」（由低级键盘钩子抢先拦截，运行期间屏蔽冲突程序）或切换到其它组合。
+    /// 强制占用会写入设置，下次启动仍冲突时不再重复询问。
+    /// </summary>
+    private void ApplyCaptureShortcut(Forms.IWin32Window? owner)
+    {
+        CaptureSettings capture = _settings.Current.Capture;
+        if (!capture.Enabled)
+        {
+            _hotkeyBinding.Unbind();
+            if (capture.ForcedShortcut is not null)
+            {
+                capture.ForcedShortcut = null;
+                _settings.Save();
+            }
+            UpdateBindingStatus();
+            return;
+        }
+
+        // 改选的新组合也可能被别的程序占用，这里循环询问直到绑定成功或选择强制占用。
+        for (int attempt = 0; attempt < 16; attempt++)
+        {
+            string modifier = capture.Modifier;
+            bool bare = capture.AllowBareBacktick;
+            string key = HotkeyBindingService.ShortcutKey(modifier, bare);
+
+            if (_hotkeyBinding.TryBind(modifier, bare, out int errorCode))
+            {
+                if (capture.ForcedShortcut is not null)
+                {
+                    capture.ForcedShortcut = null;
+                    _settings.Save();
+                }
+                _hotkeys.ReinstallImmediate();
+                UpdateBindingStatus();
+                return;
+            }
+
+            if (HotkeyBindingService.ShouldSilentlyForce(capture.ForcedShortcut, key))
+            {
+                // 上次启动已对同一组合选择强制占用，保持静默，由低级钩子抢先拦截按键。
+                _hotkeys.ReinstallImmediate();
+                UpdateBindingStatus();
+                return;
+            }
+
+            string display = ShortcutDefinition.FormatCaptureModifier(modifier, bare);
+            HotkeyConflictChoice choice;
+            using (var dialog = new HotkeyConflictDialog(
+                       display, errorCode, modifier, bare, _hotkeyBinding.IsShortcutAvailable))
+            {
+                dialog.ShowDialog(owner);
+                choice = dialog.Choice;
+            }
+
+            if (choice.ForceTakeOver)
+            {
+                capture.ForcedShortcut = key;
+                _settings.Save();
+                _hotkeys.ReinstallImmediate();
+                UpdateBindingStatus();
+                return;
+            }
+
+            capture.Modifier = ShortcutDefinition.NormalizeCaptureModifier(choice.Modifier);
+            capture.AllowBareBacktick = choice.AllowBareBacktick;
+            capture.ForcedShortcut = null;
+            _settings.Save();
+            _settingsWindow?.RefreshShortcutFromSettings();
+        }
+    }
+
+    private void UpdateBindingStatus()
+    {
+        CaptureSettings capture = _settings.Current.Capture;
+        string display = ShortcutDefinition.FormatCaptureModifier(capture.Modifier, capture.AllowBareBacktick);
+        bool registered = _hotkeyBinding.IsRegistered;
+        bool forced = !registered
+            && HotkeyBindingService.ShouldSilentlyForce(
+                capture.ForcedShortcut,
+                HotkeyBindingService.ShortcutKey(capture.Modifier, capture.AllowBareBacktick));
+        _settingsWindow?.SetBindingStatus(
+            HotkeyBindingService.DescribeBindingStatus(capture.Enabled, registered, forced, display));
+    }
 
     /// <summary>
     /// 低级键盘钩子看门狗。Windows 在钩子回调超过 LowLevelHooksTimeout 后会静默卸载
@@ -132,7 +228,18 @@ internal sealed class App : ApplicationContext
     private void StartHotkeyWatchdog()
     {
         _hotkeyWatchdog = new System.Threading.Timer(
-            _ => _hotkeys.Reinstall(),
+            _ =>
+            {
+                if (_exiting) return;
+
+                // 定时器回调在线程池线程；低级键盘钩子必须在有消息泵的 UI 线程重挂，
+                // 否则钩子虽然挂上了却收不到按键，快捷键会失效。
+                UiDispatcher.Post(() =>
+                {
+                    if (!_exiting)
+                        _hotkeys.Reinstall();
+                });
+            },
             null,
             TimeSpan.FromSeconds(15),
             TimeSpan.FromSeconds(15));
@@ -229,6 +336,7 @@ internal sealed class App : ApplicationContext
 
         try { _hotkeyWatchdog?.Dispose(); _hotkeyWatchdog = null; } catch { }
         try { _screenshotService.Dispose(); } catch { }
+        try { _hotkeyBinding.Dispose(); } catch { }
         try { _hotkeys.Dispose(); } catch { }
 
         if (_settingsWindow is not null)
